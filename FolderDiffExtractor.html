@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>文件夹差异提取工具</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; display: flex; justify-content: center; padding: 30px 0; margin: 0; }
+        .container { background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); width: 650px; }
+        h2 { color: #333; margin-top: 0; text-align: center; margin-bottom: 10px; }
+        p.desc { color: #666; font-size: 14px; margin-bottom: 20px; text-align: center; line-height: 1.5; }
+        
+        .upload-group { margin-bottom: 20px; }
+        label { font-weight: bold; color: #444; display: block; margin-bottom: 8px; }
+        
+        input[type="file"] { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px; background: #fafafa; box-sizing: border-box; cursor: pointer; }
+        
+        .selected-folder { display: none; align-items: center; justify-content: space-between; padding: 10px 15px; border: 1px solid #4CAF50; background: #f1f8e9; border-radius: 5px; }
+        .folder-info { font-size: 14px; color: #2E7D32; font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 85%; }
+        .btn-clear { background: #ff5252; color: white; border: none; border-radius: 50%; width: 24px; height: 24px; font-size: 12px; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: 0.2s; }
+        .btn-clear:hover { background: #d32f2f; }
+
+        button#startBtn { background-color: #4CAF50; color: white; border: none; padding: 14px 20px; font-size: 16px; border-radius: 5px; cursor: pointer; width: 100%; margin-top: 10px; transition: 0.3s; font-weight: bold; }
+        button#startBtn:hover { background-color: #45a049; }
+        button#startBtn:disabled { background-color: #ccc; cursor: not-allowed; }
+
+        #status { margin-top: 20px; font-size: 14px; font-weight: bold; color: #333; text-align: center; }
+        .progress-wrap { display: none; width: 100%; background-color: #e0e0e0; border-radius: 5px; margin-top: 15px; height: 20px; overflow: hidden; }
+        #progress-bar { width: 0%; height: 100%; background-color: #2196F3; text-align: center; line-height: 20px; color: white; font-size: 12px; transition: width 0.1s; }
+
+        #file-list-container { display: none; margin-top: 20px; border: 1px solid #ddd; border-radius: 5px; height: 200px; overflow-y: auto; background: #fafafa; padding: 10px; }
+        #file-list { list-style-type: none; padding: 0; margin: 0; font-size: 13px; color: #555; }
+        #file-list li { padding: 6px 0; border-bottom: 1px dashed #eee; word-break: break-all; }
+        #file-list li:last-child { border-bottom: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>文件夹差异提取</h2>
+    <p class="desc">寻找 <b>文件夹B</b> 中有，但 <b>文件夹A</b> 中没有的文件。<br>（按相对路径严格对比，忽略顶层文件夹名称）</p>
+    
+    <div class="upload-group">
+        <label>1. 选择参照文件夹 (文件夹A)</label>
+        <input type="file" id="inputA" webkitdirectory directory multiple onchange="handleFolderSelect('A')">
+        <div id="displayA" class="selected-folder">
+            <span id="nameA" class="folder-info"></span>
+            <button class="btn-clear" onclick="clearFolder('A')" title="撤销并重新选择">✖</button>
+        </div>
+    </div>
+
+    <div class="upload-group">
+        <label>2. 选择待处理文件夹 (文件夹B)</label>
+        <input type="file" id="inputB" webkitdirectory directory multiple onchange="handleFolderSelect('B')">
+        <div id="displayB" class="selected-folder">
+            <span id="nameB" class="folder-info"></span>
+            <button class="btn-clear" onclick="clearFolder('B')" title="撤销并重新选择">✖</button>
+        </div>
+    </div>
+
+    <button id="startBtn" onclick="startCompare()">开始比对并生成文件夹C</button>
+    
+    <div id="status"></div>
+    
+    <div class="progress-wrap" id="progress-wrap">
+        <div id="progress-bar">0%</div>
+    </div>
+
+    <div id="file-list-container">
+        <ul id="file-list"></ul>
+    </div>
+</div>
+
+<script>
+    function handleFolderSelect(type) {
+        const input = document.getElementById('input' + type);
+        const display = document.getElementById('display' + type);
+        const nameSpan = document.getElementById('name' + type);
+
+        if (input.files.length > 0) {
+            const rootName = input.files[0].webkitRelativePath.split('/')[0];
+            nameSpan.textContent = `✅ ${rootName} (共 ${input.files.length} 个文件)`;
+            input.style.display = 'none';
+            display.style.display = 'flex';
+        }
+    }
+
+    function clearFolder(type) {
+        const input = document.getElementById('input' + type);
+        const display = document.getElementById('display' + type);
+        input.value = ''; 
+        input.style.display = 'block'; 
+        display.style.display = 'none'; 
+    }
+
+    function getRelativePath(file) {
+        const parts = file.webkitRelativePath.split('/');
+        parts.shift(); 
+        return parts.join('/');
+    }
+
+    async function startCompare() {
+        const inputA = document.getElementById('inputA');
+        const inputB = document.getElementById('inputB');
+        const statusDiv = document.getElementById('status');
+        const startBtn = document.getElementById('startBtn');
+        const progressWrap = document.getElementById('progress-wrap');
+        const progressBar = document.getElementById('progress-bar');
+        const fileListContainer = document.getElementById('file-list-container');
+        const fileList = document.getElementById('file-list');
+
+        if (inputA.files.length === 0 || inputB.files.length === 0) {
+            alert("请确保已选择文件夹A和文件夹B！");
+            return;
+        }
+
+        // 1. 提前让用户选择文件夹C的保存位置（此功能需要浏览器支持）
+        let dirHandle = null;
+        if (window.showDirectoryPicker) {
+            try {
+                statusDiv.innerHTML = "⏳ 请在弹出的窗口中选择（或新建）一个空文件夹作为【文件夹C】";
+                dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+            } catch (err) {
+                if (err.name === 'AbortError') {
+                    statusDiv.innerHTML = "❌ 已取消操作。";
+                    return;
+                }
+            }
+        } else {
+            alert("您的浏览器不支持直接写入文件夹，请使用最新版 Chrome 或 Edge。");
+            return;
+        }
+
+        // 重置UI
+        startBtn.disabled = true;
+        progressWrap.style.display = 'none';
+        progressBar.style.width = '0%';
+        progressBar.innerText = '0%';
+        progressBar.style.backgroundColor = '#2196F3';
+        fileListContainer.style.display = 'none';
+        fileList.innerHTML = '';
+        statusDiv.innerHTML = "⏳ 正在读取文件并比对...";
+
+        // 2. 收集并比对差异文件
+        const fileSetA = new Set();
+        for (let file of inputA.files) {
+            fileSetA.add(getRelativePath(file));
+        }
+
+        const missingFiles = [];
+        const fragment = document.createDocumentFragment();
+
+        for (let file of inputB.files) {
+            const relPath = getRelativePath(file);
+            if (!fileSetA.has(relPath)) {
+                missingFiles.push({ file: file, relPath: relPath });
+                
+                const li = document.createElement('li');
+                li.textContent = `📄 ${relPath}`;
+                fragment.appendChild(li);
+            }
+        }
+
+        if (missingFiles.length === 0) {
+            statusDiv.innerHTML = "✅ 比对完成！文件夹B中没有A缺失的文件。";
+            startBtn.disabled = false;
+            return;
+        }
+
+        fileList.appendChild(fragment);
+        fileListContainer.style.display = 'block';
+        progressWrap.style.display = 'block';
+
+        // 3. 直接写入目标文件夹
+        statusDiv.innerHTML = `✅ 找到 ${missingFiles.length} 个差异文件，正在复制到文件夹C...`;
+        
+        try {
+            for (let i = 0; i < missingFiles.length; i++) {
+                const { file, relPath } = missingFiles[i];
+                
+                // 处理相对路径的子文件夹 (例如：风景/1.jpg)
+                const parts = relPath.split('/');
+                const fileName = parts.pop(); // 提取文件名
+                
+                let currentDirHandle = dirHandle;
+                for (let part of parts) {
+                    // 如果子目录不存在，则创建
+                    currentDirHandle = await currentDirHandle.getDirectoryHandle(part, { create: true });
+                }
+                
+                // 创建并写入文件
+                const newFileHandle = await currentDirHandle.getFileHandle(fileName, { create: true });
+                const writable = await newFileHandle.createWritable();
+                await writable.write(file);
+                await writable.close();
+                
+                // 更新进度条
+                const percent = Math.floor(((i + 1) / missingFiles.length) * 100);
+                progressBar.style.width = percent + '%';
+                progressBar.innerText = percent + '%';
+            }
+            
+            statusDiv.innerHTML = `🎉 处理完成！共提取并复制了 ${missingFiles.length} 个文件。`;
+            progressBar.style.backgroundColor = '#4CAF50';
+        } catch (error) {
+            statusDiv.innerHTML = `❌ 操作失败: ${error.message}`;
+            console.error(error);
+        }
+
+        startBtn.disabled = false;
+    }
+</script>
+</body>
+</html>
